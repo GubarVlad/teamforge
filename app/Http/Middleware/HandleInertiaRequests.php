@@ -35,11 +35,19 @@ class HandleInertiaRequests extends Middleware
      */
     public function share(Request $request): array
     {
+        $user = $request->user();
+        $locale = $request->session()->get('locale', $user?->locale ?? 'en');
+
         return [
             ...parent::share($request),
-            'name' => config('app.name'),
+            'name' => config('app.name', 'TeamForge'),
+            'locale' => in_array($locale, ['en', 'ru'], true) ? $locale : 'en',
             'auth' => [
-                'user' => $request->user(),
+                'user' => $user,
+            ],
+            'flash' => [
+                'status' => $request->session()->get('status'),
+                'success' => $request->session()->get('success'),
             ],
             'sidebarOpen' => ! $request->hasCookie('sidebar_state') || $request->cookie('sidebar_state') === 'true',
         ];

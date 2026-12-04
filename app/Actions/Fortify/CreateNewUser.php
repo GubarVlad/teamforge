@@ -22,12 +22,23 @@ class CreateNewUser implements CreatesNewUsers
         Validator::make($input, [
             ...$this->profileRules(),
             'password' => $this->passwordRules(),
+            'codeforces_handle' => ['nullable', 'string', 'max:64'],
+            'atcoder_handle' => ['nullable', 'string', 'max:64'],
         ])->validate();
 
-        return User::create([
+        $user = User::create([
             'name' => $input['name'],
             'email' => $input['email'],
             'password' => $input['password'],
+            'role' => 'member',
+            'title' => 'ICPC Competitor',
+            'codeforces_handle' => $input['codeforces_handle'] ?? strtolower(str_replace(' ', '_', $input['name'])),
+            'atcoder_handle' => $input['atcoder_handle'] ?? null,
+            'locale' => $input['locale'] ?? 'en',
         ]);
+
+        $user->forceFill(['email_verified_at' => now()])->save();
+
+        return $user;
     }
 }

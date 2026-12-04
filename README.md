@@ -15,7 +15,7 @@
 
 ### 📌 Project Overview
 
-**TeamForge** is an open-core tactical dashboard and team management workspace designed specifically for competitive programming teams preparing for ICPC-style contests.
+**TeamForge** is an open-core tactical dashboard and team management workspace designed specifically for competitive programming team preparing for ICPC-style contests.
 
 The primary obstacle during real 5-hour contests is the **inefficient sharing of a single workstation across three teammates**: one participant frequently gets stuck debugging code on-screen for 40+ minutes while the other two remain idle, and training directly on production platforms like Codeforces risks dropping individual competitive ratings.
 

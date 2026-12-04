@@ -1,117 +1,123 @@
-import { Form, Head } from '@inertiajs/react';
-import InputError from '@/components/input-error';
-import PasswordInput from '@/components/password-input';
-import TextLink from '@/components/text-link';
-import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Spinner } from '@/components/ui/spinner';
-import { register } from '@/routes';
-import { store } from '@/routes/login';
-import { request } from '@/routes/password';
-import PasskeyVerify from '@/components/passkey-verify';
+import React from 'react';
+import { Head, Link, useForm } from '@inertiajs/react';
+import { TopNav } from '@/components/teamforge/TopNav';
+import { PillButton } from '@/components/teamforge/Foundations';
+import { useLocale } from '@/lib/i18n';
 
-type Props = {
-    status?: string;
-    canResetPassword: boolean;
-};
+export default function Login({ status }: { status?: string }) {
+    const { t } = useLocale();
+    const { data, setData, post, processing, errors } = useForm({
+        email: '',
+        password: '',
+        remember: true,
+    });
 
-export default function Login({ status, canResetPassword }: Props) {
+    const submit = (e: React.FormEvent) => {
+        e.preventDefault();
+        post('/login');
+    };
+
+    const fillDemo = () => {
+        setData({
+            email: 'alex@teamforge.app',
+            password: 'password',
+            remember: true,
+        });
+    };
+
     return (
-        <>
-            <Head title="Log in" />
+        <div className="min-h-screen bg-[#F5F5F7] text-[#1D1D1F]">
+            <Head title={t('Sign in — TeamForge', 'Вход — TeamForge')} />
+            <TopNav isLanding />
 
-            <PasskeyVerify />
+            <main className="mx-auto flex max-w-[440px] flex-col px-4 py-16">
+                <div className="rounded-[24px] border border-[#E5E5EA] bg-white p-8 shadow-xs">
+                    <div className="text-[11px] font-semibold tracking-[0.06em] text-[#6E6E73] uppercase">
+                        TEAMFORGE / {t('SIGN IN', 'ВХОД')}
+                    </div>
+                    <h1 className="mt-2 text-[28px] font-semibold tracking-tight text-[#1D1D1F]">
+                        {t('Welcome back.', 'С возвращением.')}
+                    </h1>
+                    <p className="mt-1.5 text-[14px] text-[#6E6E73]">
+                        {t(
+                            'Sign in to sync your handles, teams and live queue.',
+                            'Войдите, чтобы синхронизировать хендлы, команду и очередь к ПК.',
+                        )}
+                    </p>
 
-            <Form
-                {...store.form()}
-                resetOnSuccess={['password']}
-                className="flex flex-col gap-6"
-            >
-                {({ processing, errors }) => (
-                    <>
-                        <div className="grid gap-6">
-                            <div className="grid gap-2">
-                                <Label htmlFor="email">Email address</Label>
-                                <Input
-                                    id="email"
-                                    type="email"
-                                    name="email"
-                                    required
-                                    autoFocus
-                                    tabIndex={1}
-                                    autoComplete="email"
-                                    placeholder="email@example.com"
+                    {status && (
+                        <div className="mt-4 rounded-xl bg-[#E8F6EC] px-4 py-2.5 text-[13px] font-medium text-[#248A3D]">
+                            {status}
+                        </div>
+                    )}
+
+                    <form onSubmit={submit} className="mt-6 space-y-4">
+                        <div>
+                            <label className="block text-[12px] font-medium text-[#6E6E73]">
+                                Email
+                            </label>
+                            <input
+                                type="email"
+                                required
+                                value={data.email}
+                                onChange={(e) => setData('email', e.target.value)}
+                                placeholder="alex@teamforge.app"
+                                className="mt-1.5 w-full rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3.5 py-2.5 text-[14px] text-[#1D1D1F] outline-none focus:border-[#0071E3] focus:bg-white"
+                            />
+                            {errors.email && (
+                                <p className="mt-1 text-[12px] text-[#D70015]">{errors.email}</p>
+                            )}
+                        </div>
+
+                        <div>
+                            <label className="block text-[12px] font-medium text-[#6E6E73]">
+                                {t('Password', 'Пароль')}
+                            </label>
+                            <input
+                                type="password"
+                                required
+                                value={data.password}
+                                onChange={(e) => setData('password', e.target.value)}
+                                placeholder="••••••••"
+                                className="mt-1.5 w-full rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3.5 py-2.5 text-[14px] text-[#1D1D1F] outline-none focus:border-[#0071E3] focus:bg-white"
+                            />
+                            {errors.password && (
+                                <p className="mt-1 text-[12px] text-[#D70015]">{errors.password}</p>
+                            )}
+                        </div>
+
+                        <div className="flex items-center justify-between pt-1">
+                            <label className="flex items-center gap-2 text-[13px] text-[#6E6E73]">
+                                <input
+                                    type="checkbox"
+                                    checked={data.remember}
+                                    onChange={(e) => setData('remember', e.target.checked)}
+                                    className="rounded border-[#D2D2D7]"
                                 />
-                                <InputError message={errors.email} />
-                            </div>
-
-                            <div className="grid gap-2">
-                                <div className="flex items-center">
-                                    <Label htmlFor="password">Password</Label>
-                                    {canResetPassword && (
-                                        <TextLink
-                                            href={request()}
-                                            className="ml-auto text-sm"
-                                            tabIndex={5}
-                                        >
-                                            Forgot your password?
-                                        </TextLink>
-                                    )}
-                                </div>
-                                <PasswordInput
-                                    id="password"
-                                    name="password"
-                                    required
-                                    tabIndex={2}
-                                    autoComplete="current-password"
-                                    placeholder="Password"
-                                />
-                                <InputError message={errors.password} />
-                            </div>
-
-                            <div className="flex items-center space-x-3">
-                                <Checkbox
-                                    id="remember"
-                                    name="remember"
-                                    tabIndex={3}
-                                />
-                                <Label htmlFor="remember">Remember me</Label>
-                            </div>
-
-                            <Button
-                                type="submit"
-                                className="mt-4 w-full"
-                                tabIndex={4}
-                                disabled={processing}
-                                data-test="login-button"
+                                {t('Remember me', 'Запомнить меня')}
+                            </label>
+                            <button
+                                type="button"
+                                onClick={fillDemo}
+                                className="cursor-pointer text-[12px] font-medium text-[#0071E3] hover:underline"
                             >
-                                {processing && <Spinner />}
-                                Log in
-                            </Button>
+                                {t('Fill demo (Alex)', 'Демо-аккаунт (Alex)')}
+                            </button>
                         </div>
 
-                        <div className="text-center text-sm text-muted-foreground">
-                            Don't have an account?{' '}
-                            <TextLink href={register()} tabIndex={5}>
-                                Sign up
-                            </TextLink>
-                        </div>
-                    </>
-                )}
-            </Form>
+                        <PillButton type="submit" disabled={processing} className="w-full py-3">
+                            {processing ? t('Signing in...', 'Вход...') : t('Sign in', 'Войти')}
+                        </PillButton>
+                    </form>
 
-            {status && (
-                <div className="mb-4 text-center text-sm font-medium text-green-600">
-                    {status}
+                    <div className="mt-6 border-t border-[#F0F0F3] pt-4 text-center text-[13px] text-[#6E6E73]">
+                        {t('New to TeamForge?', 'Впервые в TeamForge?')}{' '}
+                        <Link href="/register" className="font-medium text-[#0071E3] hover:underline">
+                            {t('Create an account', 'Зарегистрироваться')}
+                        </Link>
+                    </div>
                 </div>
-            )}
-        </>
+            </main>
+        </div>
     );
 }
-
-Login.layout = {
-    title: 'Log in to your account',
-    description: 'Enter your email and password below to log in',
-};
