@@ -17,14 +17,6 @@ export default function Login({ status }: { status?: string }) {
         post('/login');
     };
 
-    const fillDemo = () => {
-        setData({
-            email: 'alex@teamforge.app',
-            password: 'password',
-            remember: true,
-        });
-    };
-
     return (
         <div className="min-h-screen bg-[#F5F5F7] text-[#1D1D1F]">
             <Head title={t('Sign in — TeamForge', 'Вход — TeamForge')} />
@@ -86,7 +78,7 @@ export default function Login({ status }: { status?: string }) {
                             )}
                         </div>
 
-                        <div className="flex items-center justify-between pt-1">
+                        <div className="flex items-center pt-1">
                             <label className="flex items-center gap-2 text-[13px] text-[#6E6E73]">
                                 <input
                                     type="checkbox"
@@ -96,13 +88,6 @@ export default function Login({ status }: { status?: string }) {
                                 />
                                 {t('Remember me', 'Запомнить меня')}
                             </label>
-                            <button
-                                type="button"
-                                onClick={fillDemo}
-                                className="cursor-pointer text-[12px] font-medium text-[#0071E3] hover:underline"
-                            >
-                                {t('Fill demo (Alex)', 'Демо-аккаунт (Alex)')}
-                            </button>
                         </div>
 
                         <PillButton type="submit" disabled={processing} className="w-full py-3">

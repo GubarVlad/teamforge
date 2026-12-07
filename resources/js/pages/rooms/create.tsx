@@ -1,13 +1,24 @@
 import React, { useState } from 'react';
-import { Head, Link, useForm } from '@inertiajs/react';
+import { Head, Link, useForm, usePage } from '@inertiajs/react';
 import { TopNav } from '@/components/teamforge/TopNav';
 import { PillButton } from '@/components/teamforge/Foundations';
 import { useLocale } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
+interface TeamSummary {
+    id: number;
+    name: string;
+    tag: string;
+    members?: Array<{ id: number; user_id?: number | null; name: string; role: string; status: string }>;
+}
+
 export default function CreatePracticeRoom({
+    team,
+    userTeams = [],
     preset,
 }: {
+    team?: TeamSummary | null;
+    userTeams?: TeamSummary[];
     preset?: {
         name: string;
         mode: string;
@@ -17,10 +28,17 @@ export default function CreatePracticeRoom({
     };
 }) {
     const { t } = useLocale();
+    const { auth } = usePage<{ auth: { user?: { id: number } | null } }>().props;
     const [copied, setCopied] = useState(false);
+    const [cfProblems, setCfProblems] = useState<
+        Array<{ external_id: string; title: string; rating: number; tags: string[]; url: string }>
+    >([]);
+    const [cfSource, setCfSource] = useState<string | null>(null);
+    const [loadingCf, setLoadingCf] = useState(false);
 
     const { data, setData, post, processing } = useForm({
-        name: preset?.name || 'NORTH · Shortest paths lab',
+        team_id: team?.id ?? userTeams[0]?.id ?? 0,
+        name: preset?.name || (team ? `${team.tag} · Shortest paths lab` : 'Shortest paths lab'),
         mode: preset?.mode || 'Targeted Topic Drill',
         duration_seconds: 10800,
         problem_source: 'Codeforces API',
@@ -30,8 +48,10 @@ export default function CreatePracticeRoom({
         slot_duration_minutes: 15,
         queue_strategy: 'FIFO',
         grace_period_seconds: 60,
-        invite_code: 'TF-849-ICPC',
+        invite_code: `TF-${Math.floor(100 + Math.random() * 900)}-ICPC`,
     });
+
+    const selectedTeam = userTeams.find((tm) => tm.id === Number(data.team_id)) ?? team ?? userTeams[0];
 
     const toggleTag = (tag: string) => {
         const exists = data.selected_tags.includes(tag);
@@ -57,6 +77,26 @@ export default function CreatePracticeRoom({
         post('/rooms');
     };
 
+    const fetchFromCodeforces = async () => {
+        setLoadingCf(true);
+        try {
+            const params = new URLSearchParams({
+                tags: data.selected_tags.join(','),
+                difficulty: data.difficulty_range,
+                limit: '12',
+                shuffle: '1',
+            });
+            const res = await fetch(`/api/adapters/codeforces/search?${params.toString()}`);
+            if (res.ok) {
+                const json = await res.json();
+                setCfProblems(json.problems || []);
+                setCfSource(json.source || null);
+            }
+        } finally {
+            setLoadingCf(false);
+        }
+    };
+
     return (
         <div className="min-h-screen bg-[#F5F5F7] text-[#1D1D1F]">
             <Head title={t('Create Practice Room — TeamForge', 'Создать комнату — TeamForge')} />
@@ -66,7 +106,7 @@ export default function CreatePracticeRoom({
                 <div className="flex flex-wrap items-start justify-between gap-4">
                     <div>
                         <div className="text-[11px] font-semibold tracking-[0.06em] text-[#6E6E73] uppercase">
-                            NORTH / {t('PRACTICE ROOM', 'КОМНАТА ТРЕНИРОВКИ')}
+                            {selectedTeam?.tag ?? 'TEAM'} / {t('PRACTICE ROOM', 'КОМНАТА ТРЕНИРОВКИ')}
                         </div>
                         <h1 className="mt-1 text-[34px] font-semibold tracking-tight text-[#1D1D1F]">
                             {t('A room for your next breakthrough.', 'Комната для следующего прорыва.')}
@@ -85,6 +125,27 @@ export default function CreatePracticeRoom({
                     </Link>
                 </div>
 
+                {userTeams.length === 0 ? (
+                    <div className="mt-8 rounded-[24px] border border-[#E5E5EA] bg-white p-8 text-center">
+                        <h2 className="text-[22px] font-semibold">
+                            {t('Create or join a team first', 'Сначала создайте команду или вступите в неё')}
+                        </h2>
+                        <p className="mt-2 text-[14px] text-[#6E6E73]">
+                            {t(
+                                'Practice rooms belong to a team workspace.',
+                                'Комнаты тренировок создаются внутри рабочего пространства команды.',
+                            )}
+                        </p>
+                        <div className="mt-6 flex justify-center gap-3">
+                            <Link href="/team/create">
+                                <PillButton>{t('Create team', 'Создать команду')}</PillButton>
+                            </Link>
+                            <Link href="/team">
+                                <PillButton variant="soft">{t('Join by code', 'Вступить по коду')}</PillButton>
+                            </Link>
+                        </div>
+                    </div>
+                ) : (
                 <form onSubmit={handleLaunch} className="mt-7 grid gap-6 lg:grid-cols-12">
                     {/* Left Column */}
                     <div className="space-y-6 lg:col-span-7">
@@ -94,6 +155,25 @@ export default function CreatePracticeRoom({
                                 <span className="mr-2 font-mono text-[#6E6E73]">01</span>
                                 {t('Set the round', 'Параметры раунда')}
                             </h2>
+
+                            {userTeams.length > 1 && (
+                                <div className="mt-4">
+                                    <label className="text-[12px] font-medium text-[#6E6E73]">
+                                        {t('Team workspace', 'Команда')}
+                                    </label>
+                                    <select
+                                        value={data.team_id}
+                                        onChange={(e) => setData('team_id', Number(e.target.value))}
+                                        className="mt-1.5 w-full cursor-pointer rounded-xl bg-[#F5F5F7] px-3.5 py-2.5 text-[14px] outline-none"
+                                    >
+                                        {userTeams.map((tm) => (
+                                            <option key={tm.id} value={tm.id}>
+                                                {tm.tag} · {tm.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                            )}
 
                             <div className="mt-4">
                                 <label className="text-[12px] font-medium text-[#6E6E73]">
@@ -166,10 +246,24 @@ export default function CreatePracticeRoom({
 
                         {/* 02 Choose problem set */}
                         <div className="rounded-[24px] border border-[#E5E5EA] bg-white p-6">
-                            <h2 className="text-[17px] font-semibold">
-                                <span className="mr-2 font-mono text-[#6E6E73]">02</span>
-                                {t('Choose the problem set', 'Выбор комплекта задач')}
-                            </h2>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <h2 className="text-[17px] font-semibold">
+                                    <span className="mr-2 font-mono text-[#6E6E73]">02</span>
+                                    {t('Choose the problem set', 'Выбор комплекта задач')}
+                                </h2>
+                                <button
+                                    type="button"
+                                    onClick={fetchFromCodeforces}
+                                    disabled={loadingCf}
+                                    className="cursor-pointer rounded-full bg-[#E5F1FB] px-3.5 py-1.5 text-[12px] font-medium text-[#0071E3] hover:bg-[#D5E9FA]"
+                                >
+                                    {loadingCf
+                                        ? t('Loading from CF...', 'Загрузка с CF...')
+                                        : cfProblems.length > 0
+                                          ? t('Shuffle new problems', 'Обновить подборку CF')
+                                          : t('Fetch from Codeforces API', 'Загрузить с Codeforces API')}
+                                </button>
+                            </div>
 
                             <div className="mt-4 grid gap-4 sm:grid-cols-2">
                                 <div>
@@ -233,6 +327,74 @@ export default function CreatePracticeRoom({
                                     className="mt-1.5 w-full rounded-xl bg-[#F5F5F7] px-3.5 py-2.5 font-mono text-[14px] outline-none"
                                 />
                             </div>
+
+                            {cfProblems.length > 0 && (
+                                <div className="mt-4 space-y-2 rounded-2xl bg-[#F5F5F7] p-3.5">
+                                    <div className="flex items-center justify-between text-[11px] font-semibold text-[#6E6E73] uppercase">
+                                        <span>{t('Codeforces API Preview', 'Найдено в Codeforces API')}</span>
+                                        <div className="flex items-center gap-3">
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    const top4 = cfProblems
+                                                        .slice(0, 4)
+                                                        .map((p) => p.external_id.replace('CF ', ''));
+                                                    setData('problem_ids', top4.join(', '));
+                                                }}
+                                                className="cursor-pointer font-semibold text-[#0071E3] normal-case hover:underline"
+                                            >
+                                                {t('Use top 4', 'Взять первые 4')}
+                                            </button>
+                                            <span className="font-mono text-[#248A3D]">
+                                                {cfProblems.length} · {cfSource ?? 'live'}
+                                            </span>
+                                        </div>
+                                    </div>
+                                    {cfProblems.map((p) => {
+                                        const shortId = p.external_id.replace('CF ', '');
+                                        return (
+                                            <div
+                                                key={p.external_id}
+                                                className="flex items-center justify-between gap-2 rounded-xl bg-white px-3.5 py-2 text-[13px]"
+                                            >
+                                                <div className="flex items-center gap-2.5">
+                                                    <span className="font-mono text-[12px] font-semibold text-[#0071E3]">
+                                                        {p.external_id}
+                                                    </span>
+                                                    <a
+                                                        href={p.url}
+                                                        target="_blank"
+                                                        rel="noreferrer"
+                                                        className="font-medium text-[#1D1D1F] hover:underline"
+                                                    >
+                                                        {p.title}
+                                                    </a>
+                                                </div>
+                                                <div className="flex items-center gap-2.5">
+                                                    <span className="font-mono text-[12px] text-[#6E6E73]">
+                                                        {p.rating}
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            const list = data.problem_ids
+                                                                .split(',')
+                                                                .map((s) => s.trim())
+                                                                .filter(Boolean);
+                                                            if (!list.includes(shortId)) {
+                                                                setData('problem_ids', [...list, shortId].join(', '));
+                                                            }
+                                                        }}
+                                                        className="cursor-pointer text-[11px] font-semibold text-[#0071E3] hover:underline"
+                                                    >
+                                                        + {t('Add', 'Добавить')}
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
                         </div>
 
                         {/* 03 Keep the keyboard fair */}
@@ -347,21 +509,30 @@ export default function CreatePracticeRoom({
                                     {t('Ready together.', 'Готовы к старту.')}
                                 </h3>
                                 <span className="font-mono text-[12px] font-medium text-[#248A3D]">
-                                    3/3 {t('Joined', 'в лобби')}
+                                    1 / {(selectedTeam?.members?.length ?? 1)} {t('in lobby', 'в лобби')}
                                 </span>
                             </div>
 
                             <div className="mt-4 space-y-2.5">
-                                {[
-                                    { name: 'Alex Chen', role: t('Host · Ready', 'Капитан · Готов') },
-                                    { name: 'Elena Petrova', role: t('Joined · Ready', 'В комнате · Готова') },
-                                    { name: 'Marcus Reed', role: t('Joined · Ready', 'В комнате · Готов') },
-                                ].map((m) => (
-                                    <div key={m.name} className="rounded-xl bg-[#F5F5F7] px-4 py-3">
-                                        <div className="text-[13px] font-semibold text-[#1D1D1F]">{m.name}</div>
-                                        <div className="mt-0.5 text-[11px] text-[#248A3D]">● {m.role}</div>
-                                    </div>
-                                ))}
+                                {(selectedTeam?.members ?? []).map((m) => {
+                                    const isHost = m.user_id && auth?.user?.id && m.user_id === auth.user.id;
+                                    return (
+                                        <div key={m.id} className="rounded-xl bg-[#F5F5F7] px-4 py-3">
+                                            <div className="text-[13px] font-semibold text-[#1D1D1F]">{m.name}</div>
+                                            <div
+                                                className={cn(
+                                                    'mt-0.5 text-[11px]',
+                                                    isHost ? 'text-[#248A3D]' : 'text-[#8E8E93]',
+                                                )}
+                                            >
+                                                ●{' '}
+                                                {isHost
+                                                    ? t('Host · Ready in lobby', 'Капитан · В лобби')
+                                                    : t('Awaiting room join', 'Ожидает входа в комнату')}
+                                            </div>
+                                        </div>
+                                    );
+                                })}
                             </div>
 
                             <div className="mt-4 text-[11px] font-medium text-[#248A3D]">
@@ -376,6 +547,7 @@ export default function CreatePracticeRoom({
                         </div>
                     </div>
                 </form>
+                )}
             </main>
         </div>
     );

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import { TopNav } from '@/components/teamforge/TopNav';
 import { PillButton, StatusPill } from '@/components/teamforge/Foundations';
 import { formatDuration, useLocale } from '@/lib/i18n';
@@ -36,36 +36,43 @@ interface MobileRoom {
 
 export default function MobileCompanion({
     room: initialRoom,
+    hasTeams = false,
     viewerName: initialViewer,
 }: {
-    room: MobileRoom;
+    room: MobileRoom | null;
+    hasTeams?: boolean;
     viewerName: string;
 }) {
     const { t } = useLocale();
-    const [room, setRoom] = useState<MobileRoom>(initialRoom);
-    const [viewer, setViewer] = useState(initialViewer || 'Elena');
-    const [roundSec, setRoundSec] = useState(initialRoom.remaining_seconds);
-    const [slotSec, setSlotSec] = useState(initialRoom.slot_remaining_seconds);
+    const joinForm = useForm({ invite_code: '' });
+    const [room, setRoom] = useState<MobileRoom | null>(initialRoom);
+    const [viewer, setViewer] = useState(initialViewer || initialRoom?.active_holder_name || 'Member');
+    const [roundSec, setRoundSec] = useState(initialRoom?.remaining_seconds ?? 0);
+    const [slotSec, setSlotSec] = useState(initialRoom?.slot_remaining_seconds ?? 0);
     const [myMode, setMyMode] = useState<'paper' | 'ready'>('ready');
-    const [selectedProb, setSelectedProb] = useState<string>('D');
+    const [selectedProb, setSelectedProb] = useState<string>(initialRoom?.problems?.[0]?.code || 'A');
 
     useEffect(() => {
         setRoom(initialRoom);
-        setRoundSec(initialRoom.remaining_seconds);
-        setSlotSec(initialRoom.slot_remaining_seconds);
+        if (initialRoom) {
+            setRoundSec(initialRoom.remaining_seconds);
+            setSlotSec(initialRoom.slot_remaining_seconds);
+        }
     }, [initialRoom]);
 
     // 1-second live tick
     useEffect(() => {
+        if (!room) return;
         const timer = setInterval(() => {
             setRoundSec((s) => Math.max(0, s - 1));
             setSlotSec((s) => Math.max(0, s - 1));
         }, 1000);
         return () => clearInterval(timer);
-    }, []);
+    }, [room?.id]);
 
     // Live sync polling with /workspace/state every 4s
     useEffect(() => {
+        if (!room) return;
         const poller = setInterval(async () => {
             try {
                 const res = await fetch(`/workspace/state?room=${room.id}`);
@@ -79,7 +86,53 @@ export default function MobileCompanion({
             }
         }, 4000);
         return () => clearInterval(poller);
-    }, [room.id]);
+    }, [room?.id]);
+
+    if (!room) {
+        return (
+            <div className="min-h-screen bg-[#F5F5F7] text-[#1D1D1F]">
+                <Head title={t('Mobile Queue Companion — TeamForge', 'Мобильный трекер очереди — TeamForge')} />
+                <TopNav active="mobile" />
+                <main className="mx-auto flex max-w-[440px] flex-col items-center px-4 py-12">
+                    <div className="w-full rounded-[36px] border border-[#E5E5EA] bg-white p-7 text-center shadow-sm">
+                        <div className="text-[20px] font-semibold">TeamForge Mobile</div>
+                        <p className="mt-2 text-[13px] text-[#6E6E73]">
+                            {hasTeams
+                                ? t('No active practice room for your team yet.', 'У вашей команды пока нет активной комнаты.')
+                                : t('Join a room by invite code or create a team first.', 'Введите код комнаты или создайте команду.')}
+                        </p>
+                        <form
+                            onSubmit={(e) => {
+                                e.preventDefault();
+                                joinForm.post('/rooms/join');
+                            }}
+                            className="mt-5 space-y-3"
+                        >
+                            <input
+                                type="text"
+                                required
+                                placeholder="TF-849-ICPC"
+                                value={joinForm.data.invite_code}
+                                onChange={(e) => joinForm.setData('invite_code', e.target.value)}
+                                className="w-full rounded-xl bg-[#F5F5F7] px-3.5 py-2.5 text-center font-mono text-[14px] uppercase outline-none"
+                            />
+                            <PillButton type="submit" className="w-full">
+                                {t('Join room', 'Войти в комнату')}
+                            </PillButton>
+                        </form>
+                        <div className="mt-4">
+                            <Link
+                                href={hasTeams ? '/rooms/create' : '/team/create'}
+                                className="text-[13px] font-medium text-[#0071E3] hover:underline"
+                            >
+                                {hasTeams ? t('Create practice room', 'Создать комнату') : t('Create team', 'Создать команду')}
+                            </Link>
+                        </div>
+                    </div>
+                </main>
+            </div>
+        );
+    }
 
     const totalSlotSec = Math.max(1, room.slot_duration_minutes * 60);
     const progress = Math.min(1, Math.max(0, slotSec / totalSlotSec));
@@ -121,7 +174,10 @@ export default function MobileCompanion({
                 <div className="mb-6 flex w-full max-w-[420px] flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E5E5EA] bg-white px-4 py-2.5 text-[12px]">
                     <div className="flex items-center gap-1.5">
                         <span className="text-[#6E6E73]">{t('Device:', 'Устройство:')}</span>
-                        {['Alex', 'Elena', 'Marcus'].map((name) => (
+                        {(room.queue_entries.length
+                            ? room.queue_entries.map((q) => q.member_name)
+                            : [room.active_holder_name]
+                        ).map((name) => (
                             <button
                                 key={name}
                                 type="button"

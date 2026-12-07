@@ -1,17 +1,26 @@
 import React, { useState } from 'react';
 import { Head, Link, useForm } from '@inertiajs/react';
+import { Plus, Trash2 } from 'lucide-react';
 import { TopNav } from '@/components/teamforge/TopNav';
 import { PillButton, StatusPill } from '@/components/teamforge/Foundations';
 import { useLocale } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
-export default function CreateTeam() {
-    const { t } = useLocale();
-    const [copied, setCopied] = useState(false);
+interface CurrentUserProp {
+    id: number;
+    name: string;
+    handle: string;
+}
 
-    const { data, setData, post, processing } = useForm({
-        name: 'Northern Algorithms',
-        tag: 'NORTH',
+export default function CreateTeam({ currentUser }: { currentUser: CurrentUserProp }) {
+    const { t } = useLocale();
+    const [newName, setNewName] = useState('');
+    const [newHandle, setNewHandle] = useState('');
+    const [newRole, setNewRole] = useState<'Competitor' | 'Team lead'>('Competitor');
+
+    const { data, setData, post, processing, errors } = useForm({
+        name: '',
+        tag: '',
         target_format: 'ICPC Style 5h',
         contest_source: 'Codeforces API',
         alternative_adapter: 'AtCoder',
@@ -20,21 +29,42 @@ export default function CreateTeam() {
         grace_period_seconds: 60,
         timeout_behavior: 'OverdueState · notify team',
         members: [
-            { name: 'Alex Chen', handle: 'alex_c', role: 'Team lead', status: 'Joined' },
-            { name: 'Elena Petrova', handle: 'elena_p', role: 'Competitor', status: 'Joined' },
-            { name: 'Marcus Reed', handle: 'marcus_r', role: 'Competitor', status: 'Invite sent' },
+            {
+                name: currentUser.name,
+                handle: currentUser.handle,
+                role: 'Team lead',
+                status: 'Joined',
+            },
         ],
     });
+
+    const addMember = () => {
+        if (!newName.trim() || !newHandle.trim()) return;
+        setData('members', [
+            ...data.members,
+            {
+                name: newName.trim(),
+                handle: newHandle.trim(),
+                role: newRole,
+                status: 'Invite sent',
+            },
+        ]);
+        setNewName('');
+        setNewHandle('');
+        setNewRole('Competitor');
+    };
+
+    const removeMember = (idx: number) => {
+        if (idx === 0) return;
+        setData(
+            'members',
+            data.members.filter((_, i) => i !== idx),
+        );
+    };
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
         post('/team');
-    };
-
-    const copyInvite = () => {
-        navigator.clipboard?.writeText(`https://teamforge.app/join/${data.tag}`);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
     };
 
     return (
@@ -107,10 +137,14 @@ export default function CreateTeam() {
                                     <input
                                         type="text"
                                         required
+                                        placeholder={t('e.g. Kyiv Algorithms', 'Например, МГУ Альфа')}
                                         value={data.name}
                                         onChange={(e) => setData('name', e.target.value)}
                                         className="mt-1.5 w-full rounded-xl bg-[#F5F5F7] px-3.5 py-2.5 text-[14px] outline-none focus:ring-2 focus:ring-[#0071E3]/30"
                                     />
+                                    {errors.name && (
+                                        <p className="mt-1 text-[12px] text-[#D70015]">{errors.name}</p>
+                                    )}
                                 </div>
                                 <div>
                                     <label className="text-[12px] font-medium text-[#6E6E73]">
@@ -119,10 +153,15 @@ export default function CreateTeam() {
                                     <input
                                         type="text"
                                         required
+                                        maxLength={16}
+                                        placeholder="ALPHA"
                                         value={data.tag}
-                                        onChange={(e) => setData('tag', e.target.value)}
+                                        onChange={(e) => setData('tag', e.target.value.toUpperCase())}
                                         className="mt-1.5 w-full rounded-xl bg-[#F5F5F7] px-3.5 py-2.5 font-mono text-[14px] uppercase outline-none focus:ring-2 focus:ring-[#0071E3]/30"
                                     />
+                                    {errors.tag && (
+                                        <p className="mt-1 text-[12px] text-[#D70015]">{errors.tag}</p>
+                                    )}
                                 </div>
                             </div>
                         </div>
@@ -233,39 +272,69 @@ export default function CreateTeam() {
 
                             <div className="mt-4 divide-y divide-[#F0F0F3]">
                                 {data.members.map((m, idx) => (
-                                    <div key={idx} className="flex items-center justify-between py-3 text-[13px]">
+                                    <div key={idx} className="flex items-center justify-between gap-2 py-3 text-[13px]">
                                         <span className="font-medium text-[#1D1D1F]">{m.name}</span>
                                         <span className="font-mono text-[#6E6E73]">
                                             {m.role} · {m.handle}
                                         </span>
-                                        <span
-                                            className={
-                                                m.status === 'Joined'
-                                                    ? 'font-medium text-[#248A3D]'
-                                                    : 'font-medium text-[#B25000]'
-                                            }
-                                        >
-                                            {m.status}
-                                        </span>
+                                        <div className="flex items-center gap-3">
+                                            <span
+                                                className={
+                                                    m.status === 'Joined'
+                                                        ? 'font-medium text-[#248A3D]'
+                                                        : 'font-medium text-[#B25000]'
+                                                }
+                                            >
+                                                {m.status === 'Joined'
+                                                    ? t('Joined', 'В команде')
+                                                    : t('Invite sent', 'Приглашён')}
+                                            </span>
+                                            {idx > 0 && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => removeMember(idx)}
+                                                    className="cursor-pointer text-[#8E8E93] hover:text-[#D70015]"
+                                                >
+                                                    <Trash2 className="size-4" />
+                                                </button>
+                                            )}
+                                        </div>
                                     </div>
                                 ))}
                             </div>
 
-                            <div className="mt-4 flex items-center justify-between pt-2">
-                                <span className="text-[12px] text-[#8E8E93]">
-                                    {t(
-                                        'Prefer solo or a custom squad? Adjust roster size.',
-                                        'Можно настроить состав под свой формат.',
-                                    )}
-                                </span>
-                                <PillButton
-                                    type="button"
-                                    variant="soft"
-                                    onClick={copyInvite}
-                                    className="px-4 py-1.5 text-[12px]"
+                            {/* Add Teammate Form */}
+                            <div className="mt-4 grid gap-2.5 rounded-2xl bg-[#F5F5F7] p-3.5 sm:grid-cols-12">
+                                <input
+                                    type="text"
+                                    placeholder={t('Teammate name', 'Имя участника')}
+                                    value={newName}
+                                    onChange={(e) => setNewName(e.target.value)}
+                                    className="rounded-xl bg-white px-3 py-2 text-[13px] outline-none sm:col-span-4"
+                                />
+                                <input
+                                    type="text"
+                                    placeholder={t('CF handle or email', 'CF хендл или email')}
+                                    value={newHandle}
+                                    onChange={(e) => setNewHandle(e.target.value)}
+                                    className="rounded-xl bg-white px-3 py-2 font-mono text-[13px] outline-none sm:col-span-4"
+                                />
+                                <select
+                                    value={newRole}
+                                    onChange={(e) => setNewRole(e.target.value as 'Competitor' | 'Team lead')}
+                                    className="rounded-xl bg-white px-2.5 py-2 text-[12px] outline-none sm:col-span-2"
                                 >
-                                    {copied ? t('Copied!', 'Скопировано!') : t('Copy invite link', 'Ссылка-приглашение')}
-                                </PillButton>
+                                    <option value="Competitor">Competitor</option>
+                                    <option value="Team lead">Team lead</option>
+                                </select>
+                                <button
+                                    type="button"
+                                    onClick={addMember}
+                                    className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-xl bg-[#0071E3] px-3 py-2 text-[12px] font-medium text-white hover:bg-[#0062C4] sm:col-span-2"
+                                >
+                                    <Plus className="size-3.5" />
+                                    {t('Add', 'Добавить')}
+                                </button>
                             </div>
                         </div>
                     </div>
@@ -369,7 +438,7 @@ export default function CreateTeam() {
                             <PillButton type="submit" disabled={processing}>
                                 {processing
                                     ? t('Creating...', 'Создание...')
-                                    : t('Create team & start practice', 'Создать команду и начать')}
+                                    : t('Create team', 'Создать команду')}
                             </PillButton>
                         </div>
                     </div>

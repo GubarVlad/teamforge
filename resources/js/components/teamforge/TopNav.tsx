@@ -15,7 +15,7 @@ export function TopNav({
     const { auth } = usePage<{ auth: { user?: { id: number; name: string; role?: string } | null } }>().props;
     const [menuOpen, setMenuOpen] = useState(false);
 
-    const userFirstName = auth?.user?.name ? auth.user.name.split(' ')[0] : 'Alex';
+    const userFirstName = auth?.user?.name ? auth.user.name.split(' ')[0] : null;
 
     const navItems = [
         { key: 'workspace', href: '/workspace', label: t('Workspace', 'Рабочая зона') },
@@ -81,19 +81,19 @@ export function TopNav({
                         </button>
                     </div>
 
-                    {isLanding && !auth?.user ? (
+                    {!auth?.user ? (
                         <div className="flex items-center gap-2">
                             <Link
                                 href="/login"
-                                className="hidden rounded-full px-3.5 py-1.5 text-[13px] font-medium text-[#1D1D1F] hover:bg-[#F5F5F7] sm:inline-flex"
+                                className="rounded-full px-3.5 py-1.5 text-[13px] font-medium text-[#1D1D1F] hover:bg-[#F5F5F7]"
                             >
                                 {t('Sign in', 'Войти')}
                             </Link>
                             <Link
-                                href="/workspace"
+                                href="/register"
                                 className="inline-flex items-center rounded-full bg-[#0071E3] px-4 py-1.5 text-[13px] font-medium text-white transition-colors hover:bg-[#0062C4]"
                             >
-                                {t('Launch', 'Запуск')}
+                                {t('Register', 'Регистрация')}
                             </Link>
                         </div>
                     ) : (

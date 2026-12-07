@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Head, Link, router, usePage } from '@inertiajs/react';
-import { Check, Expand, FileDown, Lock, Minimize2, Play, Send } from 'lucide-react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
+import { Check, Expand, FileDown, Lock, Minimize2, Play, Plus, Send } from 'lucide-react';
 import { TopNav } from '@/components/teamforge/TopNav';
 import {
     CodeEditorLockBanner,
@@ -59,63 +59,105 @@ interface PracticeRoom {
     team?: { id: number; name: string; tag: string };
     problems: RoomProblem[];
     queue_entries: QueueEntry[];
+    submissions?: Array<{
+        id: number;
+        room_problem_id: number;
+        member_name: string;
+        language: string;
+        verdict: string;
+        runtime_ms: number;
+        elapsed_seconds: number;
+    }>;
+}
+
+interface AvailableRoom {
+    id: number;
+    name: string;
+    status: string;
+    invite_code: string;
 }
 
 export default function Workspace({
     room: initialRoom,
+    hasTeams = false,
+    availableRooms = [],
     viewerName: initialViewer,
     initialView = 'coding',
 }: {
-    room: PracticeRoom;
+    room: PracticeRoom | null;
+    hasTeams?: boolean;
+    availableRooms?: AvailableRoom[];
     viewerName: string;
     initialView?: string;
 }) {
     const { t } = useLocale();
-    const { flash } = usePage<{ flash?: { success?: string } }>().props;
+    const { flash, errors } = usePage<{
+        flash?: { success?: string };
+        errors?: Record<string, string>;
+    }>().props;
+    const joinRoomForm = useForm({ invite_code: '' });
 
-    const [room, setRoom] = useState<PracticeRoom>(initialRoom);
+    const [room, setRoom] = useState<PracticeRoom | null>(initialRoom);
     const [viewMode, setViewMode] = useState<'coding' | 'paper'>(
         initialView === 'paper' ? 'paper' : 'coding',
     );
     const [fullscreenReader, setFullscreenReader] = useState(initialView === 'reader');
-    const [viewer, setViewer] = useState(initialViewer || room.active_holder_name || 'Alex');
-    const [selectedCode, setSelectedCode] = useState<string>('D');
-    const [code, setCode] = useState<string>(initialRoom.current_code || '');
-    const [language, setLanguage] = useState<string>(initialRoom.code_language || 'C++20');
+    const [viewer, setViewer] = useState(initialViewer || initialRoom?.active_holder_name || 'Member');
+    const [selectedCode, setSelectedCode] = useState<string>(initialRoom?.problems?.[0]?.code || 'A');
+    const [code, setCode] = useState<string>(initialRoom?.current_code || '');
+    const [language, setLanguage] = useState<string>(initialRoom?.code_language || 'C++20');
     const [sampleResult, setSampleResult] = useState<{
         passed: boolean;
+        verdict?: string;
         message: string;
         runtime_ms: number;
         memory_mb: string;
-    } | null>({
-        passed: true,
-        message: 'Sample 1 passed',
-        runtime_ms: 15,
-        memory_mb: '2.8 MB',
-    });
-    const [notes, setNotes] = useState(initialRoom.scratch_notes || '');
-    const [checklist, setChecklist] = useState(initialRoom.scratch_checklist || []);
-    const [roundSeconds, setRoundSeconds] = useState(initialRoom.remaining_seconds);
-    const [slotSeconds, setSlotSeconds] = useState(initialRoom.slot_remaining_seconds);
+        actual_output?: string;
+        expected_output?: string;
+        compiler_error?: string | null;
+    } | null>(null);
+    const [runningSample, setRunningSample] = useState(false);
+    const [editingSample, setEditingSample] = useState(false);
+    const [customInput, setCustomInput] = useState('');
+    const [customOutput, setCustomOutput] = useState('');
+    const [notes, setNotes] = useState(initialRoom?.scratch_notes || '');
+    const [checklist, setChecklist] = useState(initialRoom?.scratch_checklist || []);
+    const [roundSeconds, setRoundSeconds] = useState(initialRoom?.remaining_seconds ?? 0);
+    const [slotSeconds, setSlotSeconds] = useState(initialRoom?.slot_remaining_seconds ?? 0);
 
     useEffect(() => {
         setRoom(initialRoom);
-        setRoundSeconds(initialRoom.remaining_seconds);
-        setSlotSeconds(initialRoom.slot_remaining_seconds);
-        if (initialRoom.current_code) setCode(initialRoom.current_code);
+        if (initialRoom) {
+            setRoundSeconds(initialRoom.remaining_seconds);
+            setSlotSeconds(initialRoom.slot_remaining_seconds);
+            if (initialRoom.current_code) setCode(initialRoom.current_code);
+            if (initialRoom.problems?.length) {
+                const hasSelected = initialRoom.problems.some((p) => p.code === selectedCode);
+                if (!hasSelected) setSelectedCode(initialRoom.problems[0].code);
+            }
+        }
     }, [initialRoom]);
 
-    // Live 1s countdown
+    // Live 1s countdown & auto-finish on 0
     useEffect(() => {
+        if (!room || room.status === 'completed') return;
         const timer = setInterval(() => {
-            setRoundSeconds((s) => Math.max(0, s - 1));
+            setRoundSeconds((s) => {
+                if (s <= 1) {
+                    clearInterval(timer);
+                    router.post('/workspace/finish', { room_id: room.id, reason: 'timeout' });
+                    return 0;
+                }
+                return s - 1;
+            });
             setSlotSeconds((s) => Math.max(0, s - 1));
         }, 1000);
         return () => clearInterval(timer);
-    }, []);
+    }, [room?.id, room?.status]);
 
     // Live sync polling every 5s with DB (matches Mobile Companion)
     useEffect(() => {
+        if (!room) return;
         const poller = setInterval(async () => {
             try {
                 const res = await fetch(`/workspace/state?room=${room.id}`);
@@ -129,13 +171,133 @@ export default function Workspace({
             }
         }, 5000);
         return () => clearInterval(poller);
-    }, [room.id]);
+    }, [room?.id]);
+
+    if (!room) {
+        return (
+            <div className="min-h-screen bg-[#F5F5F7] text-[#1D1D1F]">
+                <Head title={t('Workspace — TeamForge', 'Рабочая зона — TeamForge')} />
+                <TopNav active="workspace" />
+
+                <main className="mx-auto max-w-[780px] px-4 py-14 sm:px-6">
+                    {errors?.invite_code && (
+                        <div className="mb-5 rounded-2xl border border-[#D70015]/20 bg-[#FFECEE] px-4 py-2.5 text-[13px] font-medium text-[#D70015]">
+                            {errors.invite_code}
+                        </div>
+                    )}
+                    <div className="text-[11px] font-semibold tracking-[0.06em] text-[#6E6E73] uppercase">
+                        TEAMFORGE / {t('PRACTICE WORKSPACE', 'РАБОЧАЯ ЗОНА')}
+                    </div>
+                    <h1 className="mt-2 text-[36px] font-semibold tracking-tight text-[#1D1D1F]">
+                        {hasTeams
+                            ? t('No active practice room yet.', 'У команды пока нет активной комнаты.')
+                            : t('Create a team to start practicing.', 'Создайте команду, чтобы начать тренировку.')}
+                    </h1>
+                    <p className="mt-2 text-[15px] text-[#6E6E73]">
+                        {hasTeams
+                            ? t(
+                                  'Launch a new room for your squad or enter a room invite code.',
+                                  'Запустите новую комнату для своей команды или введите код приглашения в существующую комнату.',
+                              )
+                            : t(
+                                  'Create your own ICPC squad, join a team, or enter a room invite code directly.',
+                                  'Создайте свою команду, вступите в существующую или введите инвайт-код комнаты.',
+                              )}
+                    </p>
+
+                    <div className="mt-8 grid gap-6 md:grid-cols-2">
+                        <div className="flex flex-col justify-between rounded-[24px] border border-[#E5E5EA] bg-white p-7">
+                            <div>
+                                <div className="text-[12px] font-semibold text-[#0071E3]">
+                                    {t('START NEW', 'НОВЫЙ ЗАПУСК')}
+                                </div>
+                                <h2 className="mt-2 text-[22px] font-semibold">
+                                    {hasTeams
+                                        ? t('Create practice room', 'Создать комнату')
+                                        : t('Create your team', 'Создать команду')}
+                                </h2>
+                                <p className="mt-2 text-[13px] text-[#6E6E73]">
+                                    {hasTeams
+                                        ? t(
+                                              'Pick problems, configure the keyboard queue and start the shared countdown.',
+                                              'Выберите задачи, настройте очередь к ПК и запустите общий таймер.',
+                                          )
+                                        : t(
+                                              'Set up your team tag, queue strategy and invite teammates.',
+                                              'Настройте тег команды, правила очереди и пригласите участников.',
+                                          )}
+                                </p>
+                            </div>
+                            <div className="mt-6 flex gap-2">
+                                <Link href={hasTeams ? '/rooms/create' : '/team/create'} className="w-full">
+                                    <PillButton className="w-full">
+                                        <Plus className="size-4" />
+                                        {hasTeams
+                                            ? t('Create practice room', 'Создать комнату')
+                                            : t('Create team', 'Создать команду')}
+                                    </PillButton>
+                                </Link>
+                            </div>
+                        </div>
+
+                        <form
+                            onSubmit={(e) => {
+                                e.preventDefault();
+                                joinRoomForm.post('/rooms/join');
+                            }}
+                            className="flex flex-col justify-between rounded-[24px] border border-[#E5E5EA] bg-white p-7"
+                        >
+                            <div>
+                                <div className="text-[12px] font-semibold text-[#248A3D]">
+                                    {t('JOIN EXISTING', 'ВОЙТИ ПО КОДУ')}
+                                </div>
+                                <h2 className="mt-2 text-[22px] font-semibold">
+                                    {t('Join room by code', 'Вход по коду комнаты')}
+                                </h2>
+                                <p className="mt-2 text-[13px] text-[#6E6E73]">
+                                    {t(
+                                        'Enter a room code like TF-849-ICPC to join the live queue.',
+                                        'Введите код комнаты (например, TF-849-ICPC), чтобы подключиться к очереди.',
+                                    )}
+                                </p>
+                                <input
+                                    type="text"
+                                    required
+                                    placeholder="TF-849-ICPC"
+                                    value={joinRoomForm.data.invite_code}
+                                    onChange={(e) => joinRoomForm.setData('invite_code', e.target.value)}
+                                    className="mt-4 w-full rounded-xl bg-[#F5F5F7] px-3.5 py-2.5 font-mono text-[14px] uppercase outline-none focus:ring-2 focus:ring-[#0071E3]/30"
+                                />
+                            </div>
+                            <div className="mt-6">
+                                <PillButton
+                                    type="submit"
+                                    variant="soft"
+                                    disabled={joinRoomForm.processing}
+                                    className="w-full"
+                                >
+                                    {t('Join room', 'Войти в комнату')}
+                                </PillButton>
+                            </div>
+                        </form>
+                    </div>
+                </main>
+            </div>
+        );
+    }
 
     const problems = room.problems || [];
     const activeProblem = useMemo(
         () => problems.find((p) => p.code === selectedCode) ?? problems[0],
         [problems, selectedCode],
     );
+
+    const problemCfUrl = useMemo(() => {
+        if (!activeProblem?.external_id) return null;
+        const clean = activeProblem.external_id.replace(/^CF\s*/i, '').trim();
+        const m = clean.match(/^(\d+)([A-Z]\d*)$/i);
+        return m ? `https://codeforces.com/problemset/problem/${m[1]}/${m[2].toUpperCase()}` : null;
+    }, [activeProblem?.external_id]);
 
     const isHolder = viewer.toLowerCase() === room.active_holder_name.toLowerCase();
 
@@ -147,23 +309,29 @@ export default function Workspace({
 
     const handleRunSamples = async () => {
         if (!activeProblem) return;
-        const csrf =
-            document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content || '';
-        const res = await fetch('/workspace/run-samples', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-CSRF-TOKEN': csrf,
-                Accept: 'application/json',
-            },
-            body: JSON.stringify({
-                room_id: room.id,
-                problem_id: activeProblem.id,
-                code,
-            }),
-        });
-        if (res.ok) {
-            setSampleResult(await res.json());
+        setRunningSample(true);
+        try {
+            const csrf =
+                document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content || '';
+            const res = await fetch('/workspace/run-samples', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': csrf,
+                    Accept: 'application/json',
+                },
+                body: JSON.stringify({
+                    room_id: room.id,
+                    problem_id: activeProblem.id,
+                    code,
+                    language,
+                }),
+            });
+            if (res.ok) {
+                setSampleResult(await res.json());
+            }
+        } finally {
+            setRunningSample(false);
         }
     };
 
@@ -214,7 +382,216 @@ export default function Workspace({
         );
     };
 
+    const handleFinishEarly = () => {
+        router.post(
+            '/workspace/finish',
+            { room_id: room.id, reason: 'early' },
+            { preserveScroll: true },
+        );
+    };
+
     const lineCount = Math.max(18, code.split('\n').length);
+
+    // End-of-Round Results View (after timer expires or early finish)
+    if (room.status === 'completed') {
+        const solvedProblems = problems.filter((p) => p.status === 'solved');
+        const subs = room.submissions || [];
+        const memberStats = Array.from(
+            new Set([
+                ...room.queue_entries.map((q) => q.member_name),
+                ...subs.map((s) => s.member_name),
+            ]),
+        ).map((name) => {
+            const memberSubs = subs.filter((s) => s.member_name === name);
+            const memberSolved = solvedProblems.filter((p) => p.solved_by_name === name).length;
+            return {
+                name,
+                solved: memberSolved,
+                submissions: memberSubs.length,
+                ac: memberSubs.filter((s) => s.verdict === 'AC').length,
+            };
+        });
+
+        return (
+            <div className="min-h-screen bg-[#F5F5F7] text-[#1D1D1F]">
+                <Head title={`${room.name} — ${t('Results', 'Результаты')}`} />
+                <TopNav active="workspace" />
+
+                <main className="mx-auto max-w-[1120px] px-4 py-8 sm:px-6">
+                    {flash?.success && (
+                        <div className="mb-5 rounded-2xl border border-[#248A3D]/20 bg-[#E8F6EC] px-4 py-2.5 text-[13px] font-medium text-[#248A3D]">
+                            {flash.success}
+                        </div>
+                    )}
+
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                        <div>
+                            <div className="text-[11px] font-semibold tracking-[0.06em] text-[#248A3D] uppercase">
+                                {room.team?.tag ?? 'TEAM'} / {t('ROUND COMPLETED', 'РАУНД ЗАВЕРШЁН')}
+                            </div>
+                            <h1 className="mt-1 text-[34px] font-semibold tracking-tight text-[#1D1D1F]">
+                                {room.name} — {t('Final Results', 'Итоговые результаты')}
+                            </h1>
+                            <p className="mt-1 text-[14px] text-[#6E6E73]">
+                                {room.remaining_seconds === 0
+                                    ? t('Round timer expired · Practice Mirror', 'Время раунда вышло · Зеркало практики')
+                                    : t('Ended early by team · Practice Mirror', 'Завершено досрочно командой · Зеркало практики')}
+                            </p>
+                        </div>
+
+                        <div className="flex flex-wrap gap-2.5">
+                            <Link href="/analytics">
+                                <PillButton variant="soft" className="px-4 py-2 text-[12px]">
+                                    {t('Open Telemetry', 'Открыть телеметрию')}
+                                </PillButton>
+                            </Link>
+                            <Link href={`/rooms/create?team=${room.team?.id ?? ''}`}>
+                                <PillButton className="px-4 py-2 text-[12px]">
+                                    <Plus className="size-3.5" />
+                                    {t('New Practice Room', 'Новая комната')}
+                                </PillButton>
+                            </Link>
+                        </div>
+                    </div>
+
+                    {/* Summary KPIs */}
+                    <div className="mt-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                        <div className="rounded-2xl border border-[#E5E5EA] bg-white p-5">
+                            <div className="text-[12px] text-[#6E6E73]">{t('Problems solved', 'Решено задач')}</div>
+                            <div className="mt-2 font-mono text-[28px] font-semibold text-[#248A3D]">
+                                {solvedProblems.length} / {problems.length}
+                            </div>
+                        </div>
+                        <div className="rounded-2xl border border-[#E5E5EA] bg-white p-5">
+                            <div className="text-[12px] text-[#6E6E73]">{t('Total submissions', 'Всего посылок')}</div>
+                            <div className="mt-2 font-mono text-[28px] font-semibold text-[#1D1D1F]">
+                                {subs.length}
+                            </div>
+                        </div>
+                        <div className="rounded-2xl border border-[#E5E5EA] bg-white p-5">
+                            <div className="text-[12px] text-[#6E6E73]">{t('Elapsed time', 'Затрачено времени')}</div>
+                            <div className="mt-2 font-mono text-[28px] font-semibold text-[#1D1D1F]">
+                                {formatDuration(Math.max(0, room.total_duration_seconds - room.remaining_seconds))}
+                            </div>
+                        </div>
+                        <div className="rounded-2xl border border-[#E5E5EA] bg-white p-5">
+                            <div className="text-[12px] text-[#6E6E73]">{t('Queue strategy', 'Стратегия очереди')}</div>
+                            <div className="mt-2 font-mono text-[22px] font-semibold text-[#0071E3]">
+                                {room.queue_strategy}
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Problem Scoreboard */}
+                    <div className="mt-6 rounded-[24px] border border-[#E5E5EA] bg-white p-6">
+                        <h2 className="text-[18px] font-semibold">
+                            {t('Problem Breakdown', 'Результаты по задачам')}
+                        </h2>
+                        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                            {problems.map((p) => (
+                                <div
+                                    key={p.id}
+                                    className={cn(
+                                        'flex items-center justify-between rounded-2xl border p-4',
+                                        p.status === 'solved'
+                                            ? 'border-[#248A3D]/25 bg-[#E8F6EC]/60'
+                                            : p.status === 'attempted'
+                                              ? 'border-[#B25000]/20 bg-[#FFF5E5]/60'
+                                              : 'border-[#E5E5EA] bg-[#F5F5F7]/60',
+                                    )}
+                                >
+                                    <div>
+                                        <div className="font-mono text-[12px] font-semibold text-[#0071E3]">
+                                            {p.code} · {p.external_id}
+                                        </div>
+                                        <div className="mt-0.5 text-[14px] font-semibold text-[#1D1D1F]">
+                                            {p.title}
+                                        </div>
+                                        <div className="mt-0.5 text-[11px] text-[#6E6E73]">
+                                            {p.rating} ·{' '}
+                                            {p.status === 'solved'
+                                                ? `${t('Solved by', 'Решил')} ${p.solved_by_name ?? 'Team'}`
+                                                : p.status === 'attempted'
+                                                  ? t('Attempted', 'Были попытки')
+                                                  : t('Not attempted', 'Не открывалась')}
+                                        </div>
+                                    </div>
+                                    <span
+                                        className={cn(
+                                            'rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold',
+                                            p.status === 'solved'
+                                                ? 'bg-[#248A3D] text-white'
+                                                : p.status === 'attempted'
+                                                  ? 'bg-[#FFF5E5] text-[#B25000]'
+                                                  : 'bg-white text-[#8E8E93]',
+                                        )}
+                                    >
+                                        {p.status === 'solved' ? 'AC' : p.status === 'attempted' ? 'WA' : '—'}
+                                    </span>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+
+                    {/* Teammate Results & Submissions */}
+                    <div className="mt-6 grid gap-6 lg:grid-cols-2">
+                        <div className="rounded-[24px] border border-[#E5E5EA] bg-white p-6">
+                            <h2 className="text-[18px] font-semibold">
+                                {t('Teammate Contribution', 'Вклад участников')}
+                            </h2>
+                            <div className="mt-4 divide-y divide-[#F0F0F3] text-[13px]">
+                                {memberStats.map((m) => (
+                                    <div key={m.name} className="flex items-center justify-between py-3">
+                                        <span className="font-medium">{m.name}</span>
+                                        <span className="font-mono text-[#248A3D]">
+                                            {m.solved} {t('solved', 'решено')}
+                                        </span>
+                                        <span className="font-mono text-[#6E6E73]">
+                                            {m.ac}/{m.submissions} AC
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+
+                        <div className="rounded-[24px] border border-[#E5E5EA] bg-white p-6">
+                            <h2 className="text-[18px] font-semibold">
+                                {t('Submission Log', 'История посылок')}
+                            </h2>
+                            {subs.length === 0 ? (
+                                <p className="mt-4 text-[13px] text-[#6E6E73]">
+                                    {t('No submissions recorded in this round.', 'В этом раунде не было посылок.')}
+                                </p>
+                            ) : (
+                                <div className="mt-4 divide-y divide-[#F0F0F3] text-[13px]">
+                                    {subs.slice(0, 8).map((s) => {
+                                        const prob = problems.find((p) => p.id === s.room_problem_id);
+                                        return (
+                                            <div key={s.id} className="flex items-center justify-between py-2.5">
+                                                <span className="font-mono font-semibold">{prob?.code ?? '?'}</span>
+                                                <span>{s.member_name}</span>
+                                                <span className="font-mono text-[12px] text-[#6E6E73]">
+                                                    {s.language}
+                                                </span>
+                                                <span
+                                                    className={cn(
+                                                        'font-mono text-[12px] font-semibold',
+                                                        s.verdict === 'AC' ? 'text-[#248A3D]' : 'text-[#D70015]',
+                                                    )}
+                                                >
+                                                    {s.verdict} · {s.runtime_ms}ms
+                                                </span>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </main>
+            </div>
+        );
+    }
 
     return (
         <div className="min-h-screen bg-[#F5F5F7] text-[#1D1D1F]">
@@ -261,6 +638,13 @@ export default function Workspace({
                                         : room.workstation_state.toUpperCase()
                                 }
                             />
+                            <button
+                                type="button"
+                                onClick={handleFinishEarly}
+                                className="cursor-pointer rounded-full border border-[#D70015]/25 bg-[#FFECEE] px-3.5 py-1.5 text-[12px] font-semibold text-[#D70015] transition-colors hover:bg-[#FFD9DD]"
+                            >
+                                {t('Finish Round', 'Завершить досрочно')}
+                            </button>
                         </div>
                         <div className="text-[12px] text-[#6E6E73]">
                             {t('Active Keyboard & Editor:', 'Активный владелец ПК:')}{' '}
@@ -298,7 +682,10 @@ export default function Workspace({
                                       : t('Read-only teammate', 'Режим чтения')}
                             </span>
                             <div className="inline-flex rounded-full bg-[#F5F5F7] p-0.5 text-[11px]">
-                                {['Alex', 'Elena', 'Marcus'].map((name) => (
+                                {(room.queue_entries.length
+                                    ? room.queue_entries.map((q) => q.member_name)
+                                    : [room.active_holder_name]
+                                ).map((name) => (
                                     <button
                                         key={name}
                                         type="button"
@@ -314,6 +701,19 @@ export default function Workspace({
                                     </button>
                                 ))}
                             </div>
+                            {availableRooms.length > 1 && (
+                                <select
+                                    value={room.id}
+                                    onChange={(e) => router.get(`/workspace?room=${e.target.value}`)}
+                                    className="cursor-pointer rounded-full bg-[#F5F5F7] px-3 py-1 text-[11px] font-medium text-[#1D1D1F] outline-none"
+                                >
+                                    {availableRooms.map((r) => (
+                                        <option key={r.id} value={r.id}>
+                                            {r.name} ({r.invite_code})
+                                        </option>
+                                    ))}
+                                </select>
+                            )}
                         </div>
 
                         <div className="flex items-center gap-2">
@@ -485,6 +885,16 @@ export default function Workspace({
                                         >
                                             {t('Export PDF', 'Экспорт PDF')}
                                         </button>
+                                        {problemCfUrl && (
+                                            <a
+                                                href={problemCfUrl}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                className="text-[12px] font-medium text-[#0071E3] hover:underline"
+                                            >
+                                                {activeProblem.external_id} ↗
+                                            </a>
+                                        )}
                                     </div>
 
                                     <h2 className="mt-5 text-[24px] font-semibold tracking-tight text-[#1D1D1F]">
@@ -517,27 +927,93 @@ export default function Workspace({
                                     </div>
 
                                     <div className="mt-4">
-                                        <div className="text-[12px] font-semibold text-[#1D1D1F]">
-                                            {t('Sample 1', 'Пример 1')}
-                                        </div>
-                                        <div className="mt-2 grid grid-cols-2 gap-3 rounded-xl bg-[#F5F5F7] p-3.5 font-mono text-[12px]">
-                                            <div>
-                                                <div className="text-[10px] font-semibold text-[#8E8E93] uppercase">
-                                                    INPUT
-                                                </div>
-                                                <pre className="mt-1 whitespace-pre-wrap text-[#1D1D1F]">
-                                                    {activeProblem.sample_input}
-                                                </pre>
+                                        <div className="flex items-center justify-between">
+                                            <div className="text-[12px] font-semibold text-[#1D1D1F]">
+                                                {t('Sample 1', 'Пример 1')}
                                             </div>
-                                            <div>
-                                                <div className="text-[10px] font-semibold text-[#8E8E93] uppercase">
-                                                    OUTPUT
-                                                </div>
-                                                <pre className="mt-1 whitespace-pre-wrap text-[#1D1D1F]">
-                                                    {activeProblem.sample_output}
-                                                </pre>
-                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setCustomInput(activeProblem.sample_input || '');
+                                                    setCustomOutput(activeProblem.sample_output || '');
+                                                    setEditingSample((v) => !v);
+                                                }}
+                                                className="cursor-pointer text-[11px] font-medium text-[#0071E3] hover:underline"
+                                            >
+                                                {editingSample ? t('Cancel', 'Отмена') : t('Edit sample', 'Изменить тест')}
+                                            </button>
                                         </div>
+
+                                        {editingSample ? (
+                                            <div className="mt-2 space-y-2 rounded-xl bg-[#F5F5F7] p-3.5 font-mono text-[12px]">
+                                                <div className="grid grid-cols-2 gap-3">
+                                                    <div>
+                                                        <div className="text-[10px] font-semibold text-[#8E8E93] uppercase">
+                                                            INPUT
+                                                        </div>
+                                                        <textarea
+                                                            rows={4}
+                                                            value={customInput}
+                                                            onChange={(e) => setCustomInput(e.target.value)}
+                                                            className="mt-1 w-full rounded-lg bg-white p-2 text-[#1D1D1F] outline-none"
+                                                        />
+                                                    </div>
+                                                    <div>
+                                                        <div className="text-[10px] font-semibold text-[#8E8E93] uppercase">
+                                                            OUTPUT
+                                                        </div>
+                                                        <textarea
+                                                            rows={4}
+                                                            value={customOutput}
+                                                            onChange={(e) => setCustomOutput(e.target.value)}
+                                                            className="mt-1 w-full rounded-lg bg-white p-2 text-[#1D1D1F] outline-none"
+                                                        />
+                                                    </div>
+                                                </div>
+                                                <div className="flex justify-end">
+                                                    <PillButton
+                                                        type="button"
+                                                        onClick={() => {
+                                                            router.post(
+                                                                '/workspace/problem-sample',
+                                                                {
+                                                                    room_id: room.id,
+                                                                    problem_id: activeProblem.id,
+                                                                    sample_input: customInput,
+                                                                    sample_output: customOutput,
+                                                                },
+                                                                {
+                                                                    preserveScroll: true,
+                                                                    onSuccess: () => setEditingSample(false),
+                                                                },
+                                                            );
+                                                        }}
+                                                        className="px-3.5 py-1 text-[11px]"
+                                                    >
+                                                        {t('Save test', 'Сохранить тест')}
+                                                    </PillButton>
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            <div className="mt-2 grid grid-cols-2 gap-3 rounded-xl bg-[#F5F5F7] p-3.5 font-mono text-[12px]">
+                                                <div>
+                                                    <div className="text-[10px] font-semibold text-[#8E8E93] uppercase">
+                                                        INPUT
+                                                    </div>
+                                                    <pre className="mt-1 whitespace-pre-wrap text-[#1D1D1F]">
+                                                        {activeProblem.sample_input}
+                                                    </pre>
+                                                </div>
+                                                <div>
+                                                    <div className="text-[10px] font-semibold text-[#8E8E93] uppercase">
+                                                        OUTPUT
+                                                    </div>
+                                                    <pre className="mt-1 whitespace-pre-wrap text-[#1D1D1F]">
+                                                        {activeProblem.sample_output}
+                                                    </pre>
+                                                </div>
+                                            </div>
+                                        )}
                                     </div>
                                 </div>
                             )}
@@ -754,15 +1230,15 @@ export default function Workspace({
                                                 >
                                                     <option value="C++20">C++20</option>
                                                     <option value="Python 3">Python 3</option>
-                                                    <option value="Rust">Rust</option>
                                                 </select>
                                                 <PillButton
                                                     variant="soft"
                                                     onClick={handleRunSamples}
+                                                    disabled={runningSample}
                                                     className="px-4 py-1.5 text-[12px]"
                                                 >
                                                     <Play className="size-3" />
-                                                    {t('Run samples', 'Тесты')}
+                                                    {runningSample ? t('Running...', 'Запуск...') : t('Run samples', 'Тесты')}
                                                 </PillButton>
                                                 <PillButton
                                                     onClick={handleSubmit}
@@ -833,16 +1309,38 @@ export default function Workspace({
                                         {sampleResult && (
                                             <div
                                                 className={cn(
-                                                    'mt-4 flex items-center justify-between rounded-xl px-4 py-2.5 text-[12px] font-medium',
+                                                    'mt-4 rounded-xl px-4 py-3 text-[12px]',
                                                     sampleResult.passed
                                                         ? 'bg-[#E8F6EC] text-[#248A3D]'
                                                         : 'bg-[#FFECEE] text-[#D70015]',
                                                 )}
                                             >
-                                                <span>✓ {sampleResult.message}</span>
-                                                <span className="font-mono text-[#6E6E73]">
-                                                    {sampleResult.runtime_ms} ms · {sampleResult.memory_mb}
-                                                </span>
+                                                <div className="flex items-center justify-between font-medium">
+                                                    <span>
+                                                        {sampleResult.passed ? '✓ ' : '✕ '}
+                                                        {sampleResult.message}
+                                                    </span>
+                                                    <span className="font-mono text-[#6E6E73]">
+                                                        {sampleResult.runtime_ms} ms · {sampleResult.memory_mb}
+                                                    </span>
+                                                </div>
+                                                {sampleResult.compiler_error && (
+                                                    <pre className="mt-2 max-h-32 overflow-auto rounded-lg bg-white/80 p-2.5 font-mono text-[11px] text-[#D70015]">
+                                                        {sampleResult.compiler_error}
+                                                    </pre>
+                                                )}
+                                                {!sampleResult.passed && !sampleResult.compiler_error && (
+                                                    <div className="mt-2 grid grid-cols-2 gap-2 font-mono text-[11px]">
+                                                        <div className="rounded-lg bg-white/80 p-2">
+                                                            <div className="text-[10px] text-[#6E6E73]">OUTPUT</div>
+                                                            <pre className="whitespace-pre-wrap">{sampleResult.actual_output || '(empty)'}</pre>
+                                                        </div>
+                                                        <div className="rounded-lg bg-white/80 p-2">
+                                                            <div className="text-[10px] text-[#6E6E73]">EXPECTED</div>
+                                                            <pre className="whitespace-pre-wrap">{sampleResult.expected_output}</pre>
+                                                        </div>
+                                                    </div>
+                                                )}
                                             </div>
                                         )}
                                     </div>

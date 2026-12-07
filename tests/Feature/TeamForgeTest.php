@@ -9,13 +9,18 @@ beforeEach(function () {
     $this->seed(DatabaseSeeder::class);
 });
 
-it('renders all TeamForge pages', function (string $url) {
+it('renders public pages for guests', function (string $url) {
     $this->get($url)->assertOk();
 })->with([
     '/',
+    '/login',
+    '/register',
+]);
+
+it('redirects guests to login for protected TeamForge pages', function (string $url) {
+    $this->get($url)->assertRedirect('/login');
+})->with([
     '/workspace',
-    '/workspace?view=paper',
-    '/workspace?view=reader',
     '/mobile',
     '/team',
     '/team/create',
@@ -24,9 +29,30 @@ it('renders all TeamForge pages', function (string $url) {
     '/analytics/advisor',
     '/profile',
     '/admin',
-    '/login',
-    '/register',
 ]);
+
+it('rejects login with wrong credentials', function () {
+    $response = $this->post('/login', [
+        'email' => 'alex@teamforge.app',
+        'password' => 'wrong-password',
+    ]);
+
+    $response->assertSessionHasErrors('email');
+    $this->assertGuest();
+});
+
+it('authenticates user with valid credentials and renders all pages', function () {
+    $this->post('/login', [
+        'email' => 'alex@teamforge.app',
+        'password' => 'password',
+    ])->assertRedirect('/workspace');
+
+    $this->assertAuthenticated();
+
+    foreach (['/workspace', '/mobile', '/team', '/team/create', '/rooms/create', '/analytics', '/analytics/advisor', '/profile', '/admin'] as $url) {
+        $this->get($url)->assertOk();
+    }
+});
 
 it('registers a new user into the database and redirects to workspace', function () {
     $response = $this->post('/register', [
@@ -40,6 +66,7 @@ it('registers a new user into the database and redirects to workspace', function
     ]);
 
     $response->assertRedirect('/workspace');
+    $this->assertAuthenticated();
 
     $this->assertDatabaseHas('users', [
         'email' => 'ivan@teamforge.app',
@@ -58,6 +85,9 @@ it('switches locale between en and ru', function () {
 });
 
 it('handles keyboard queue handoff and submission in workspace', function () {
+    $user = User::query()->where('email', 'alex@teamforge.app')->firstOrFail();
+    $this->actingAs($user);
+
     $room = PracticeRoom::query()->where('status', 'active')->firstOrFail();
     $problem = $room->problems()->where('code', 'E')->firstOrFail();
 
@@ -73,17 +103,37 @@ it('handles keyboard queue handoff and submission in workspace', function () {
     $this->post('/workspace/submit', [
         'room_id' => $room->id,
         'problem_id' => $problem->id,
-        'code' => str_repeat("int main() { return 0; }\n", 3),
-        'language' => 'C++20',
+        'code' => "print('6 9 5 8 8')",
+        'language' => 'Python 3',
         'member_name' => 'Elena',
     ])->assertRedirect();
 
     $problem->refresh();
     expect($problem->status)->toBe('solved');
     expect($problem->solved_by_name)->toBe('Elena');
+
+    // Test real Compilation Error (CE) & Wrong Answer (WA) via CodeRunnerService
+    $ce = $this->postJson('/workspace/run-samples', [
+        'room_id' => $room->id,
+        'problem_id' => $problem->id,
+        'code' => 'int main() { broken syntax',
+        'language' => 'C++20',
+    ]);
+    $ce->assertOk()->assertJson(['passed' => false, 'verdict' => 'CE']);
+
+    $wa = $this->postJson('/workspace/run-samples', [
+        'room_id' => $room->id,
+        'problem_id' => $problem->id,
+        'code' => "print('1 2 3')",
+        'language' => 'Python 3',
+    ]);
+    $wa->assertOk()->assertJson(['passed' => false, 'verdict' => 'WA']);
 });
 
 it('creates tenants, updates quotas, and manages user roles in admin console', function () {
+    $user = User::query()->where('email', 'alex@teamforge.app')->firstOrFail();
+    $this->actingAs($user);
+
     $this->post('/admin/tenants', [
         'name' => 'MSU Competitive',
         'tag' => 'MSU',
@@ -105,10 +155,107 @@ it('creates tenants, updates quotas, and manages user roles in admin console', f
 
     expect($team->fresh()->monthly_contest_limit)->toBe(750);
 
-    $user = User::query()->where('email', 'elena@teamforge.app')->firstOrFail();
-    $this->patch("/admin/users/{$user->id}/role", [
+    $elena = User::query()->where('email', 'elena@teamforge.app')->firstOrFail();
+    $this->patch("/admin/users/{$elena->id}/role", [
         'role' => 'admin',
     ])->assertRedirect();
 
-    expect($user->fresh()->role)->toBe('admin');
+    expect($elena->fresh()->role)->toBe('admin');
+});
+
+it('lets a newly registered user create a team, invite members, and join by invite code', function () {
+    $newUser = User::factory()->create([
+        'name' => 'Dmitry Sokolov',
+        'email' => 'dmitry@teamforge.app',
+        'codeforces_handle' => 'dmitry_s',
+    ]);
+
+    $this->actingAs($newUser);
+
+    // Initially user has no teams
+    $this->get('/team')->assertOk();
+
+    // Create a new team with an invited teammate
+    $this->post('/team', [
+        'name' => 'Moscow Lions',
+        'tag' => 'LIONS',
+        'target_format' => 'ICPC Style 5h',
+        'contest_source' => 'Codeforces API',
+        'alternative_adapter' => 'AtCoder',
+        'queue_strategy' => 'FIFO',
+        'slot_duration_minutes' => 15,
+        'grace_period_seconds' => 60,
+        'timeout_behavior' => 'OverdueState · notify team',
+        'members' => [
+            ['name' => 'Dmitry Sokolov', 'handle' => 'dmitry_s', 'role' => 'Team lead'],
+            ['name' => 'Elena Petrova', 'handle' => 'elena_p', 'role' => 'Competitor'],
+        ],
+    ])->assertRedirect();
+
+    $team = Team::query()->where('tag', 'LIONS')->firstOrFail();
+    expect($team->owner_id)->toBe($newUser->id);
+    expect($team->members()->count())->toBe(2);
+
+    // Invite another member
+    $this->post("/team/{$team->id}/members", [
+        'name' => 'Test Teammate',
+        'handle' => 'test_cf',
+        'role' => 'Competitor',
+    ])->assertRedirect();
+
+    expect($team->members()->count())->toBe(3);
+
+    // Join NORTH team by invite code
+    $this->post('/team/join', [
+        'invite_code' => 'TF-NORTH-2026',
+    ])->assertRedirect();
+
+    $north = Team::query()->where('tag', 'NORTH')->firstOrFail();
+    expect($north->members()->where('user_id', $newUser->id)->exists())->toBeTrue();
+});
+
+it('isolates rooms by team and allows joining a room by invite code', function () {
+    $outsider = User::factory()->create([
+        'name' => 'Outsider User',
+        'email' => 'outsider@teamforge.app',
+        'codeforces_handle' => 'outsider_cf',
+    ]);
+
+    $this->actingAs($outsider);
+
+    // Outsider sees empty state on workspace & mobile
+    $this->get('/workspace')->assertOk();
+    $this->get('/mobile')->assertOk();
+
+    // Outsider cannot access NORTH's active room directly (403)
+    $northRoom = PracticeRoom::query()->where('invite_code', 'TF-849-ICPC')->firstOrFail();
+    $this->get("/workspace?room={$northRoom->id}")->assertForbidden();
+
+    // Outsider joins room by invite code
+    $this->post('/rooms/join', [
+        'invite_code' => 'TF-849-ICPC',
+    ])->assertRedirect("/workspace?room={$northRoom->id}");
+
+    // Now outsider can view the room and is in the queue
+    $this->get("/workspace?room={$northRoom->id}")->assertOk();
+    expect($northRoom->queueEntries()->where('user_id', $outsider->id)->exists())->toBeTrue();
+});
+
+it('fetches problems from CodeforcesAdapter and finishes a room early with results', function () {
+    $alex = User::query()->where('email', 'alex@teamforge.app')->firstOrFail();
+    $this->actingAs($alex);
+
+    $search = $this->getJson('/api/adapters/codeforces/search?ids=20C,449B');
+    $search->assertOk()
+        ->assertJsonStructure(['problems' => [['external_id', 'title', 'rating', 'url']]]);
+
+    $room = PracticeRoom::query()->where('invite_code', 'TF-849-ICPC')->firstOrFail();
+    $this->post('/workspace/finish', [
+        'room_id' => $room->id,
+        'reason' => 'early',
+    ])->assertRedirect("/workspace?room={$room->id}");
+
+    expect($room->fresh()->status)->toBe('completed');
+    expect($room->fresh()->ended_at)->not->toBeNull();
+    $this->get("/workspace?room={$room->id}")->assertOk();
 });
