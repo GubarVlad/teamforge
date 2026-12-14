@@ -49,7 +49,7 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/profile', [ProfilePreferencesController::class, 'show'])->name('profile.show');
     Route::patch('/profile/preferences', [ProfilePreferencesController::class, 'update'])->name('profile.preferences.update');
 
-    Route::prefix('admin')->name('admin.')->group(function () {
+    Route::prefix('admin')->name('admin.')->middleware('can:access-admin')->group(function () {
         Route::get('/', [AdminController::class, 'index'])->name('index');
         Route::post('/tenants', [AdminController::class, 'storeTenant'])->name('tenants.store');
         Route::patch('/tenants/{team}', [AdminController::class, 'updateTenant'])->name('tenants.update');

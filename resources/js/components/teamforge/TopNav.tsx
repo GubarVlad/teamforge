@@ -17,13 +17,15 @@ export function TopNav({
 
     const userFirstName = auth?.user?.name ? auth.user.name.split(' ')[0] : null;
 
+    const canAccessAdmin = auth?.user?.role === 'owner' || auth?.user?.role === 'admin';
+
     const navItems = [
         { key: 'workspace', href: '/workspace', label: t('Workspace', 'Рабочая зона') },
         { key: 'team', href: '/team', label: t('Team & Rating', 'Команда и рейтинг') },
         { key: 'analytics', href: '/analytics', label: t('Analytics', 'Аналитика') },
         { key: 'admin', href: '/admin', label: t('Admin', 'Админ') },
         { key: 'mobile', href: '/mobile', label: t('Mobile', 'Трекер') },
-    ] as const;
+    ].filter((item) => item.key !== 'admin' || canAccessAdmin);
 
     return (
         <header className="sticky top-0 z-40 border-b border-[#E5E5EA] bg-white/90 backdrop-blur-md">

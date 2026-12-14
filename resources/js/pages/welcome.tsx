@@ -4,37 +4,14 @@ import { TopNav } from '@/components/teamforge/TopNav';
 import { CodeEditorLockBanner, QueueSlotCard, StatusPill } from '@/components/teamforge/Foundations';
 import { formatDuration, useLocale } from '@/lib/i18n';
 
-interface PreviewRoom {
-    id: number;
-    name: string;
-    remaining_seconds: number;
-    workstation_state: 'free' | 'occupied' | 'overdue';
-    active_holder_name: string;
-    slot_remaining_seconds: number;
-    queue_entries?: Array<{
-        id: number;
-        position: number;
-        member_name: string;
-        mode: string;
-        status: string;
-        remaining_seconds: number;
-    }>;
-}
+const demoQueue = [
+    { id: 1, position: 1, member_name: 'Alex', mode: 'coding', status: 'active', remaining_seconds: 700 },
+    { id: 2, position: 2, member_name: 'Elena', mode: 'ready', status: 'waiting', remaining_seconds: 900 },
+    { id: 3, position: 3, member_name: 'Marcus', mode: 'paper', status: 'waiting', remaining_seconds: 900 },
+];
 
-export default function Welcome({
-    previewRoom,
-}: {
-    previewRoom?: PreviewRoom | null;
-}) {
+export default function Welcome() {
     const { t } = useLocale();
-
-    const queue = previewRoom?.queue_entries?.length
-        ? previewRoom.queue_entries
-        : [
-              { id: 1, position: 1, member_name: 'Alex', mode: 'coding', status: 'active', remaining_seconds: 700 },
-              { id: 2, position: 2, member_name: 'Elena', mode: 'ready', status: 'waiting', remaining_seconds: 900 },
-              { id: 3, position: 3, member_name: 'Marcus', mode: 'paper', status: 'waiting', remaining_seconds: 900 },
-          ];
 
     const modeLabel = (mode: string) => {
         if (mode === 'coding') return t('Coding', 'Кодит');
@@ -84,18 +61,18 @@ export default function Welcome({
                     )}
                 </p>
 
-                {/* Live Interactive Preview Card */}
+                {/* Demo Preview Card */}
                 <div className="mt-12 rounded-[28px] border border-[#E5E5EA] bg-white p-6 text-left shadow-[0_12px_40px_rgba(0,0,0,0.04)] sm:p-8">
                     <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#F0F0F3] pb-4">
                         <div className="text-[14px] font-semibold text-[#1D1D1F]">
-                            NORTH / {previewRoom?.name ?? 'ICPC Training #24'}
+                            {t('DEMO / ICPC Training', 'ДЕМО / Тренировка ICPC')}
                         </div>
                         <div className="flex items-center gap-3">
                             <span className="font-mono text-[16px] font-medium text-[#1D1D1F]">
-                                {formatDuration(previewRoom?.remaining_seconds ?? 11924)}
+                                {formatDuration(11924)}
                             </span>
                             <StatusPill
-                                variant={previewRoom?.workstation_state ?? 'occupied'}
+                                variant="occupied"
                                 label={t('OCCUPIED', 'ЗАНЯТ')}
                             />
                         </div>
@@ -149,17 +126,17 @@ export default function Welcome({
                                 <CodeEditorLockBanner
                                     locked={false}
                                     message={t(
-                                        `${previewRoom?.active_holder_name ?? 'Alex'} has exclusive editor control`,
-                                        `${previewRoom?.active_holder_name ?? 'Alex'} удерживает эксклюзивный доступ`,
+                                        'Alex has exclusive editor control',
+                                        'Alex удерживает эксклюзивный доступ',
                                     )}
-                                    rightText={formatDuration(previewRoom?.slot_remaining_seconds ?? 700)}
+                                    rightText={formatDuration(700)}
                                 />
                             </div>
                         </div>
                     </div>
 
                     <div className="mt-6 grid gap-3 sm:grid-cols-3">
-                        {queue.slice(0, 3).map((entry) => (
+                        {demoQueue.map((entry) => (
                             <QueueSlotCard
                                 key={entry.id}
                                 position={entry.position}

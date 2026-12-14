@@ -4,6 +4,7 @@ use App\Models\PracticeRoom;
 use App\Models\Team;
 use App\Models\User;
 use Database\Seeders\DatabaseSeeder;
+use Inertia\Testing\AssertableInertia as Assert;
 
 beforeEach(function () {
     $this->seed(DatabaseSeeder::class);
@@ -15,6 +16,24 @@ it('renders public pages for guests', function (string $url) {
     '/',
     '/login',
     '/register',
+]);
+
+it('keeps active room data out of the landing page', function (bool $signedIn) {
+    $room = PracticeRoom::query()->where('status', 'active')->firstOrFail();
+
+    if ($signedIn) {
+        $this->actingAs(User::factory()->create());
+    }
+
+    $this->get('/')
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('welcome')
+            ->missing('previewRoom')
+            ->missing('previewTeam'))
+        ->assertDontSee($room->invite_code);
+})->with([
+    'guest' => [false],
+    'signed-in user without a team' => [true],
 ]);
 
 it('redirects guests to login for protected TeamForge pages', function (string $url) {
@@ -258,4 +277,80 @@ it('fetches problems from CodeforcesAdapter and finishes a room early with resul
     expect($room->fresh()->status)->toBe('completed');
     expect($room->fresh()->ended_at)->not->toBeNull();
     $this->get("/workspace?room={$room->id}")->assertOk();
+});
+
+it('forbids regular members from viewing or changing admin data', function () {
+    $member = User::query()->where('email', 'elena@teamforge.app')->firstOrFail();
+    $team = Team::query()->where('tag', 'NORTH')->firstOrFail();
+
+    $this->actingAs($member)->get('/admin')->assertForbidden();
+    $this->post('/admin/tenants')->assertForbidden();
+    $this->patch("/admin/tenants/{$team->id}")->assertForbidden();
+    $this->patch('/admin/settings')->assertForbidden();
+    $this->patch("/admin/users/{$member->id}/role")->assertForbidden();
+    $this->delete("/admin/users/{$member->id}")->assertForbidden();
+});
+
+it('allows platform administrators to access the admin panel', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+
+    $this->actingAs($admin)->get('/admin')->assertOk();
+});
+
+it('shows empty analytics and advisor pages to users without a team', function () {
+    $this->actingAs(User::factory()->create());
+
+    $this->get('/analytics')->assertInertia(fn (Assert $page) => $page
+        ->component('analytics/index')
+        ->where('room', null)
+        ->has('events', 0));
+
+    $this->get('/analytics/advisor')->assertInertia(fn (Assert $page) => $page
+        ->component('analytics/advisor')
+        ->where('team', null));
+});
+
+it('limits analytics and advisor to teams the user belongs to', function () {
+    $member = User::query()->where('email', 'elena@teamforge.app')->firstOrFail();
+    $ownRoom = PracticeRoom::query()->where('invite_code', 'TF-823-ICPC')->firstOrFail();
+    $foreignTeam = Team::query()->where('tag', 'KYOTO')->firstOrFail();
+    $foreignRoom = $ownRoom->replicate()->fill([
+        'team_id' => $foreignTeam->id,
+        'invite_code' => 'TF-FOREIGN-ROOM',
+    ]);
+    $foreignRoom->save();
+
+    $foreignRoom->telemetryEvents()->save($ownRoom->telemetryEvents()->firstOrFail()->replicate()->fill([
+        'label' => 'Foreign team event',
+    ]));
+
+    $this->actingAs($member)->get('/analytics')->assertInertia(fn (Assert $page) => $page
+        ->component('analytics/index')
+        ->where('room.id', $ownRoom->id)
+        ->where('room.team_id', $ownRoom->team_id)
+        ->where('events.0.practice_room_id', $ownRoom->id)
+        ->where('events', fn ($events): bool => collect($events)->every(
+            fn (array $event): bool => $event['practice_room_id'] === $ownRoom->id
+        )));
+
+    $this->get('/analytics/advisor')->assertInertia(fn (Assert $page) => $page
+        ->component('analytics/advisor')
+        ->where('team.id', $ownRoom->team_id)
+        ->missing('team.members'));
+
+    $this->get("/analytics/advisor?team={$foreignTeam->id}")->assertNotFound();
+});
+
+it('shows analytics for a team owner without requiring a membership row', function () {
+    $owner = User::factory()->create();
+    $room = PracticeRoom::query()->where('invite_code', 'TF-823-ICPC')->firstOrFail();
+    $room->team->update(['owner_id' => $owner->id]);
+
+    $this->actingAs($owner)->get('/analytics')->assertInertia(fn (Assert $page) => $page
+        ->component('analytics/index')
+        ->where('room.id', $room->id));
+
+    $this->get("/analytics/advisor?team={$room->team_id}")->assertInertia(fn (Assert $page) => $page
+        ->component('analytics/advisor')
+        ->where('team.id', $room->team_id));
 });
